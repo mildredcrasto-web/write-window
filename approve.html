@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approve write window</title>
+<!-- Tools desk BL-193. Holds no secret: it asks the phone for a passkey signature over exactly what it shows. -->
+<style>
+  body { font: 17px/1.45 system-ui, sans-serif; margin: 0; padding: 24px 18px; background: #f6f7f9; color: #17202a; }
+  main { max-width: 460px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 18px; }
+  .card { background: #fff; border-radius: 12px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .what { font-size: 22px; font-weight: 600; margin: 4px 0 2px; word-break: break-all; }
+  .sub { color: #5d6d7e; font-size: 15px; }
+  button { width: 100%; font: inherit; font-weight: 600; padding: 15px; margin-top: 18px; border: 0;
+           border-radius: 10px; background: #1f6feb; color: #fff; }
+  button.second { background: #2d7d46; }
+  textarea { width: 100%; box-sizing: border-box; height: 90px; margin-top: 12px; font: 12px monospace; }
+  .err { color: #b3261e; font-weight: 600; margin-top: 14px; }
+  .ok { color: #2d7d46; font-weight: 600; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Write window</h1>
+  <div class="card">
+    <div class="sub">Open a write window for</div>
+    <div class="what" id="proj">?</div>
+    <div class="sub" id="mins"></div>
+    <button id="go">Approve with fingerprint or face</button>
+    <div id="msg"></div>
+    <div id="done" hidden>
+      <div class="ok">Approved. Copy it and paste it into the Claude chat.</div>
+      <textarea id="out" readonly></textarea>
+      <button class="second" id="copy">Copy</button>
+    </div>
+  </div>
+</main>
+<script>
+(function () {
+  // AG r1: a new link opened in the same tab only changes the #part; reload so the screen never shows an old request
+  window.onhashchange = function () { location.reload(); };
+  var q = new URLSearchParams(location.hash.slice(1));
+  var p = q.get('p') || '', m = q.get('m') || '', n = q.get('n') || '';
+  // AG r2: a key id cut short by a wrapped link (length % 4 == 1 is never valid base64) makes the link damaged
+  var kraw = (q.get('k') || '').split(',');
+  var ids = kraw.filter(function (s) { return /^[A-Za-z0-9_-]{8,}$/.test(s) && s.length % 4 !== 1; });
+  var msg = document.getElementById('msg');
+  function fail(t) { msg.className = 'err'; msg.textContent = t; }
+  function unb64u(s) {
+    var b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), a = new Uint8Array(b.length);
+    for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+    return a;
+  }
+  function b64u(buf) {
+    var s = '', b = new Uint8Array(buf);
+    for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  var good = /^[A-Za-z0-9._-]+$/.test(p) && /^\d{2,3}$/.test(m) && /^[A-Za-z0-9_-]{24}$/.test(n) &&
+             ids.length > 0 && ids.length === kraw.length;
+  document.getElementById('proj').textContent = good ? p : '(this link is damaged)';
+  document.getElementById('mins').textContent = good ? m + ' minutes' : 'Ask the session for a new link.';
+  var go = document.getElementById('go');
+  if (!good) { go.disabled = true; return; }
+  if (!window.PublicKeyCredential) {      // AG r1/r2: in-app browsers often lack passkeys; say so and stop there
+    fail('This browser cannot use passkeys. Open the link in Safari or Chrome.');
+    go.disabled = true;
+    return;
+  }
+  go.onclick = function () {
+    msg.textContent = '';
+    try { approve(); } catch (e) { fail('Not approved: ' + (e && e.message || e)); }   // AG r2: never a silent dead button
+  };
+  function approve() {
+    var text = 'BL193|' + p + '|' + m + '|' + n;          // exactly what is shown above is what is signed
+    navigator.credentials.get({ publicKey: {
+      challenge: new TextEncoder().encode(text), rpId: location.hostname,
+      // AG r1: offer only the passkeys this laptop registered, so an older twin cannot be picked by mistake
+      allowCredentials: ids.map(function (id) { return { type: 'public-key', id: unb64u(id) }; }),
+      userVerification: 'required', timeout: 120000 } })
+    .then(function (c) {
+      var r = c.response;
+      var blob = b64u(new TextEncoder().encode(JSON.stringify({
+        id: c.id, a: b64u(r.authenticatorData), c: b64u(r.clientDataJSON), s: b64u(r.signature) })));
+      document.getElementById('out').value = 'window passkey ' + blob;
+      document.getElementById('done').hidden = false;
+      go.hidden = true;
+    })
+    .catch(function (e) { fail('Not approved: ' + (e && e.message || e)); });
+  }
+  document.getElementById('copy').onclick = function () {
+    var t = document.getElementById('out');
+    (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject())
+      .then(function () { msg.className = 'ok'; msg.textContent = 'Copied.'; })
+      .catch(function () {
+        t.select();
+        var done = false;
+        try { done = document.execCommand('copy'); } catch (e) { done = false; }
+        if (done) { msg.className = 'ok'; msg.textContent = 'Copied.'; }
+        else fail('Could not copy: the text is selected; press and hold it, then Copy.');   // AG r1: never a false "Copied."
+      });
+  };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Register window passkey</title>
+<!-- Tools desk BL-193. Done once, at the laptop: open this in Chrome, choose "use a phone", scan the code with the
+     phone, approve; then paste the result into `window-passkey.py enrol` in a PowerShell window. Holds no secret. -->
+<style>
+  body { font: 17px/1.45 system-ui, sans-serif; margin: 0; padding: 24px 18px; background: #f6f7f9; color: #17202a; }
+  main { max-width: 520px; margin: 0 auto; }
+  .card { background: #fff; border-radius: 12px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  button { width: 100%; font: inherit; font-weight: 600; padding: 15px; margin-top: 14px; border: 0;
+           border-radius: 10px; background: #1f6feb; color: #fff; }
+  textarea { width: 100%; box-sizing: border-box; height: 110px; margin-top: 12px; font: 12px monospace; }
+  .err { color: #b3261e; font-weight: 600; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Register the window passkey</h1>
+  <div class="card">
+    <ol>
+      <li>Press the button. Choose <b>Use a phone or tablet</b> and scan the code with your phone.</li>
+      <li>Approve on the phone. The passkey is saved on the phone.</li>
+      <li>Copy the result and paste it into <code>window-passkey.py enrol</code> in PowerShell.</li>
+    </ol>
+    <button id="go">Create passkey</button>
+    <div id="msg"></div>
+    <div id="done" hidden>
+      <textarea id="out" readonly></textarea>
+      <button id="copy">Copy</button>
+    </div>
+  </div>
+</main>
+<script>
+(function () {
+  function b64u(buf) {
+    var s = '', b = new Uint8Array(buf);
+    for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  var msg = document.getElementById('msg');
+  if (!window.PublicKeyCredential) {      // AG r3: say so, and stop (a tap must not erase the warning)
+    msg.className = 'err'; msg.textContent = 'This browser cannot use passkeys; use current Chrome.';
+    document.getElementById('go').disabled = true;
+    return;
+  }
+  document.getElementById('go').onclick = function () {
+    msg.textContent = '';
+    // AG r1-r3: a dated name taken at the press, to the second, so two registrations are told apart on the phone
+    var when = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    navigator.credentials.create({ publicKey: {
+      rp: { id: location.hostname, name: 'Write window' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'write-window ' + when,
+              displayName: 'Write window ' + when },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],      // AG r1: ES256 only, which every phone passkey has
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      attestation: 'none', timeout: 180000 } })
+    .then(function (c) {
+      var r = c.response;
+      var pk = r.getPublicKey ? r.getPublicKey() : null;          // AG r1: it can be null
+      if (!pk) throw new Error('this browser cannot give the public key; use current Chrome');
+      document.getElementById('out').value = b64u(new TextEncoder().encode(JSON.stringify({
+        id: c.id, pk: b64u(pk), alg: r.getPublicKeyAlgorithm(), c: b64u(r.clientDataJSON) })));
+      document.getElementById('done').hidden = false;
+    })
+    .catch(function (e) { msg.className = 'err'; msg.textContent = 'Not created: ' + (e && e.message || e); });
+  };
+  document.getElementById('copy').onclick = function () {
+    var t = document.getElementById('out');
+    navigator.clipboard.writeText(t.value)
+      .then(function () { msg.className = ''; msg.textContent = 'Copied.'; })
+      .catch(function () { t.select(); msg.className = 'err'; msg.textContent = 'Selected: press Ctrl+C.'; });
+  };
+})();
+</script>
+</body>
+</html>
