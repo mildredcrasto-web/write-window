@@ -49,6 +49,8 @@
   var p = q.get('p') || '', m = q.get('m') || '', n = q.get('n') || '';
   // BL-234: read-pass mode. s = the first 8 characters of the session id the pass is for.
   var pass = q.get('mode') === 'pass', s = q.get('s') || '';
+  // Tools desk BL-264: whole-project read pass. No session in it: every session opened in the project may read.
+  var whole = q.get('mode') === 'project';
   // AG r2: a key id cut short by a wrapped link (length % 4 == 1 is never valid base64) makes the link damaged
   var kraw = (q.get('k') || '').split(',');
   var ids = kraw.filter(function (s) { return /^[A-Za-z0-9_-]{8,}$/.test(s) && s.length % 4 !== 1; });
@@ -66,8 +68,17 @@
   }
   var good = /^[A-Za-z0-9._-]+$/.test(p) && /^[A-Za-z0-9_-]{24}$/.test(n) &&
              ids.length > 0 && ids.length === kraw.length &&
-             (pass ? /^[A-Za-z0-9-]{8}$/.test(s) && !q.has('m') : /^\d{2,3}$/.test(m) && !q.has('s') && !q.has('mode'));
-  if (pass) {
+             (whole ? !q.has('m') && !q.has('s') :
+              pass ? /^[A-Za-z0-9-]{8}$/.test(s) && !q.has('m') : /^\d{2,3}$/.test(m) && !q.has('s') && !q.has('mode'));
+  if (whole) {
+    document.title = 'Approve InsureMO read pass';
+    document.body.className = 'pass';
+    document.getElementById('head').textContent = 'InsureMO read pass, whole project';
+    document.getElementById('lead').textContent = good ? 'Let every session opened in' : 'Read pass for';
+    document.getElementById('proj').textContent = good ? p : '(this link is damaged)';
+    document.getElementById('mins').textContent = good ?
+      'read your InsureMO account for 12 hours, also after a restart. They cannot write.' : 'Ask the session for a new link.';
+  } else if (pass) {
     document.title = 'Approve InsureMO read pass';
     document.body.className = 'pass';
     document.getElementById('head').textContent = 'InsureMO read pass';
@@ -91,7 +102,8 @@
     try { approve(); } catch (e) { fail('Not approved: ' + (e && e.message || e)); }   // AG r2: never a silent dead button
   };
   function approve() {
-    var text = pass ? 'BL1445|' + p + '|read-pass|' + s + '|12h|' + n     // exactly what is shown above is what is signed
+    var text = whole ? 'BL264|' + p + '|project-read-pass|12h|' + n :
+               pass ? 'BL1445|' + p + '|read-pass|' + s + '|12h|' + n     // exactly what is shown above is what is signed
                     : 'BL193|' + p + '|' + m + '|' + n;
     navigator.credentials.get({ publicKey: {
       challenge: new TextEncoder().encode(text), rpId: location.hostname,
@@ -102,7 +114,7 @@
       var r = c.response;
       var blob = b64u(new TextEncoder().encode(JSON.stringify({
         id: c.id, a: b64u(r.authenticatorData), c: b64u(r.clientDataJSON), s: b64u(r.signature) })));
-      document.getElementById('out').value = (pass ? 'read pass ' : 'window passkey ') + blob;
+      document.getElementById('out').value = (pass || whole ? 'read pass ' : 'window passkey ') + blob;
       document.getElementById('done').hidden = false;
       go.hidden = true;
     })
